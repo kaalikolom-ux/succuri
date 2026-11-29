@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { auditSecurityHeaders, detectSoftwareAndCms, detectWafAndCdn } from '../src/worker/lib/audit';
-import { analyzeContentForMalware, extractExternalScripts, extractIframes, extractMixedContent } from '../src/worker/lib/malware';
+import {
+  analyzeContentForMalware,
+  computeScriptObfuscationScore,
+  extractExternalScripts,
+  extractExternalScriptsWithMetadata,
+  extractIframes,
+  extractInternalPageLinks,
+  extractMixedContent,
+} from '../src/worker/lib/malware';
 import { matchCertHostname } from '../src/worker/lib/tls';
 import { extractRootDomain, isBlockedHostname, normalizeTargetUrl } from '../src/worker/lib/url';
 
@@ -101,6 +109,39 @@ describe('Malware & Threat Detection Engine', () => {
     ]);
     const mixed = extractMixedContent(html, 'https://secure.example/');
     expect(mixed).toHaveLength(2);
+  });
+
+  it('prioritizes high-risk internal pages, checks SRI metadata, and detects hex obfuscation', () => {
+    const html = `
+      <a href="/about">About</a>
+      <a href="/checkout">Checkout</a>
+      <a href="https://external.example/offsite">Offsite</a>
+      <a href="/logo.png">Logo</a>
+      <script src="https://cdn.example/a.js" integrity="sha384-abc"></script>
+      <script src="https://cdn.example/b.js"></script>
+    `;
+    const links = extractInternalPageLinks(html, 'https://shop.example/', 'shop.example');
+    expect(links[0]).toBe('https://shop.example/checkout');
+    expect(links).toContain('https://shop.example/about');
+    expect(links.some((l) => l.includes('external.example') || l.endsWith('.png'))).toBe(false);
+
+    const refs = extractExternalScriptsWithMetadata(html, 'https://shop.example/');
+    expect(refs[0].hasSri).toBe(true);
+    expect(refs[1].hasSri).toBe(false);
+
+    const hexPayload =
+      'var _0x12ab=["\\x65\\x76\\x61\\x6c\\x28\\x31\\x29\\x3b\\x61\\x6c\\x65\\x72\\x74\\x28\\x31\\x29"]; eval(_0x12ab[0]);';
+    expect(computeScriptObfuscationScore(hexPayload)).toBeGreaterThanOrEqual(30);
+    const findings = analyzeContentForMalware({
+      html: '',
+      finalUrl: 'https://shop.example/',
+      hostname: 'shop.example',
+      externalScripts: [{ url: 'https://cdn.example/b.js', body: hexPayload }],
+      iframes: [],
+      cloakingDiverged: false,
+      cloakingDetail: '',
+    });
+    expect(findings.some((f) => f.ruleId === 'MAL-JS-HEX-OBFUSCATION')).toBe(true);
   });
 });
 

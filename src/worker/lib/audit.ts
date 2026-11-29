@@ -536,6 +536,260 @@ export async function runHardeningProbes(
   };
 }
 
+export async function runExtendedHardeningProbes(
+  finalUrl: string,
+  existingChecks: HardeningCheckResult[],
+): Promise<{ checks: HardeningCheckResult[]; score: number; probesCount: number }> {
+  const origin = new URL(finalUrl).origin;
+  const extendedPaths = [
+    '/.git/config',
+    '/.env.production',
+    '/phpinfo.php',
+    '/wp-content/debug.log',
+    '/storage/logs/laravel.log',
+    '/backup.zip',
+    '/db.sql',
+    '/.htaccess',
+    '/server-status',
+    '/swagger.json',
+  ];
+
+  const responses = await Promise.all(
+    extendedPaths.map(async (p) => {
+      // Use HEAD for archive/sql binaries so we never buffer large dumps
+      if (p.endsWith('.zip') || p.endsWith('.sql')) {
+        try {
+          const r = await fetch(`${origin}${p}`, {
+            method: 'HEAD',
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (compatible; SiteCheckScanner/1.0; +https://sitecheck.quraan.bd)',
+            },
+            redirect: 'manual',
+            signal: AbortSignal.timeout(3500),
+          });
+          await r.body?.cancel();
+          return {
+            status: r.status,
+            contentType: (r.headers.get('content-type') ?? '').toLowerCase(),
+            body: '',
+          };
+        } catch {
+          return null;
+        }
+      }
+      return probePath(origin, p, 12_288);
+    }),
+  );
+
+  const byPath = new Map(extendedPaths.map((p, idx) => [p, responses[idx]]));
+  const added: HardeningCheckResult[] = [];
+
+  const gitConfig = byPath.get('/.git/config');
+  const gitConfigExposed = Boolean(
+    gitConfig &&
+      gitConfig.status === 200 &&
+      !gitConfig.contentType.includes('text/html') &&
+      /\[core\]|\[remote\s+"origin"\]/i.test(gitConfig.body),
+  );
+  added.push({
+    id: 'exposed-git-config',
+    title: 'Git Config Exposure (.git/config)',
+    path: '/.git/config',
+    status: gitConfigExposed ? 'fail' : 'pass',
+    detail: gitConfigExposed
+      ? 'CRITICAL: /.git/config is readable and leaks repository remote URLs and settings.'
+      : 'Blocked or absent.',
+    recommendation: 'Deny all HTTP access to /.git/ paths at the web server or WAF.',
+  });
+
+  const envProd = byPath.get('/.env.production');
+  const envProdExposed = Boolean(
+    envProd &&
+      envProd.status === 200 &&
+      !envProd.contentType.includes('text/html') &&
+      /^(?:[A-Z][A-Z0-9_]{2,}=[^\r\n]+)/m.test(envProd.body) &&
+      /(?:DB_|APP_KEY|SECRET|PASSWORD|API_KEY|AWS_|TOKEN)/i.test(envProd.body),
+  );
+  added.push({
+    id: 'exposed-env-production',
+    title: 'Production Env File (.env.production)',
+    path: '/.env.production',
+    status: envProdExposed ? 'fail' : 'pass',
+    detail: envProdExposed
+      ? 'CRITICAL: /.env.production is publicly downloadable and contains secrets.'
+      : 'Not exposed.',
+    recommendation: 'Remove /.env* files from web root and block dotfiles in server config.',
+  });
+
+  const phpInfo = byPath.get('/phpinfo.php');
+  const phpInfoExposed = Boolean(
+    phpInfo &&
+      phpInfo.status === 200 &&
+      /(?:phpinfo\(\)|PHP Version\s+[0-9.]+|Configure Command)/i.test(phpInfo.body),
+  );
+  added.push({
+    id: 'exposed-phpinfo',
+    title: 'PHP Info Diagnostics (phpinfo.php)',
+    path: '/phpinfo.php',
+    status: phpInfoExposed ? 'warn' : 'pass',
+    detail: phpInfoExposed
+      ? 'phpinfo.php is accessible, exposing PHP modules, paths, and environment variables.'
+      : 'Not exposed.',
+    recommendation: 'Delete phpinfo.php / info.php diagnostic scripts from production servers.',
+  });
+
+  const wpDebug = byPath.get('/wp-content/debug.log');
+  const wpDebugExposed = Boolean(
+    wpDebug &&
+      wpDebug.status === 200 &&
+      !wpDebug.contentType.includes('text/html') &&
+      /\[[0-9]{2}-[A-Za-z]{3}-[0-9]{4}\s+[0-9:]{8}\s+UTC\]\s+PHP\s+(?:Notice|Warning|Fatal|Deprecated)/i.test(
+        wpDebug.body,
+      ),
+  );
+  added.push({
+    id: 'exposed-wp-debug-log',
+    title: 'WordPress Debug Log (/wp-content/debug.log)',
+    path: '/wp-content/debug.log',
+    status: wpDebugExposed ? 'fail' : 'pass',
+    detail: wpDebugExposed
+      ? 'WordPress debug.log is publicly readable, leaking stack traces and server paths.'
+      : 'Not exposed.',
+    recommendation: 'Disable WP_DEBUG_DISPLAY / protect debug.log via server rules and remove existing logs.',
+  });
+
+  const laravelLog = byPath.get('/storage/logs/laravel.log');
+  const laravelLogExposed = Boolean(
+    laravelLog &&
+      laravelLog.status === 200 &&
+      !laravelLog.contentType.includes('text/html') &&
+      /\[\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\]\s+[a-z]+\.(?:ERROR|WARNING|INFO):/i.test(
+        laravelLog.body,
+      ),
+  );
+  added.push({
+    id: 'exposed-laravel-log',
+    title: 'Laravel Application Log (/storage/logs/laravel.log)',
+    path: '/storage/logs/laravel.log',
+    status: laravelLogExposed ? 'fail' : 'pass',
+    detail: laravelLogExposed
+      ? 'Application log file is exposed outside public/ root.'
+      : 'Not exposed.',
+    recommendation: 'Point document root strictly to /public and deny access to /storage/logs.',
+  });
+
+  const backupZip = byPath.get('/backup.zip');
+  const backupExposed = Boolean(
+    backupZip &&
+      backupZip.status === 200 &&
+      (backupZip.contentType.includes('application/zip') ||
+        backupZip.contentType.includes('application/x-zip') ||
+        backupZip.contentType.includes('application/octet-stream')),
+  );
+  added.push({
+    id: 'exposed-backup-archive',
+    title: 'Site Backup Archive (/backup.zip)',
+    path: '/backup.zip',
+    status: backupExposed ? 'fail' : 'pass',
+    detail: backupExposed
+      ? 'CRITICAL: Downloadable backup.zip archive found in web root.'
+      : 'No public backup.zip archive detected.',
+    recommendation: 'Never store site backups inside public web directories.',
+  });
+
+  const dbSql = byPath.get('/db.sql');
+  const dbSqlExposed = Boolean(
+    dbSql &&
+      dbSql.status === 200 &&
+      !dbSql.contentType.includes('text/html') &&
+      (dbSql.contentType.includes('sql') ||
+        dbSql.contentType.includes('text/plain') ||
+        dbSql.contentType.includes('octet-stream')),
+  );
+  added.push({
+    id: 'exposed-db-sql',
+    title: 'Database Dump Exposure (/db.sql)',
+    path: '/db.sql',
+    status: dbSqlExposed ? 'fail' : 'pass',
+    detail: dbSqlExposed
+      ? 'CRITICAL: SQL database dump appears publicly accessible at /db.sql.'
+      : 'No public /db.sql dump detected.',
+    recommendation: 'Remove all SQL dump files from web-accessible directories immediately.',
+  });
+
+  const htaccess = byPath.get('/.htaccess');
+  const htaccessExposed = Boolean(
+    htaccess &&
+      htaccess.status === 200 &&
+      !htaccess.contentType.includes('text/html') &&
+      /(?:RewriteEngine|RewriteRule|AuthUserFile|Deny from)/i.test(htaccess.body),
+  );
+  added.push({
+    id: 'exposed-htaccess',
+    title: 'Apache Rules File (.htaccess)',
+    path: '/.htaccess',
+    status: htaccessExposed ? 'warn' : 'pass',
+    detail: htaccessExposed
+      ? '/.htaccess rules file is readable over HTTP.'
+      : 'Blocked or absent.',
+    recommendation: 'Ensure web server denies HTTP requests for .ht* files.',
+  });
+
+  const serverStatus = byPath.get('/server-status');
+  const serverStatusExposed = Boolean(
+    serverStatus &&
+      serverStatus.status === 200 &&
+      /(?:Apache Server Status for|Total accesses:|CPULoad)/i.test(serverStatus.body),
+  );
+  added.push({
+    id: 'exposed-server-status',
+    title: 'Apache Server-Status Endpoint',
+    path: '/server-status',
+    status: serverStatusExposed ? 'warn' : 'pass',
+    detail: serverStatusExposed
+      ? '/server-status diagnostics page is publicly visible, exposing live visitor URLs and IPs.'
+      : 'Not exposed.',
+    recommendation: 'Restrict mod_status /server-status to localhost or internal monitoring IPs.',
+  });
+
+  const swagger = byPath.get('/swagger.json');
+  const swaggerExposed = Boolean(
+    swagger &&
+      swagger.status === 200 &&
+      swagger.contentType.includes('json') &&
+      /(?:"openapi"\s*:|"swagger"\s*:)/i.test(swagger.body),
+  );
+  added.push({
+    id: 'exposed-swagger-spec',
+    title: 'Public OpenAPI / Swagger Schema (/swagger.json)',
+    path: '/swagger.json',
+    status: swaggerExposed ? 'warn' : 'pass',
+    detail: swaggerExposed
+      ? 'Public API schema (/swagger.json) is accessible; confirm endpoints require authentication.'
+      : 'Not exposed.',
+    recommendation: 'Disable public Swagger/OpenAPI schemas in production if internal APIs are not intended to be public.',
+  });
+
+  const merged = [...existingChecks];
+  for (const item of added) {
+    if (!merged.some((m) => m.id === item.id)) {
+      merged.push(item);
+    }
+  }
+
+  let score = 100;
+  for (const chk of merged) {
+    if (chk.status === 'fail') score -= 35;
+    else if (chk.status === 'warn') score -= 8;
+  }
+
+  return {
+    checks: merged,
+    score: Math.max(0, score),
+    probesCount: extendedPaths.length,
+  };
+}
+
 let cachedLatestWpVersion: { version: string; fetchedAt: number } | null = null;
 
 async function getLatestWordPressVersion(): Promise<string> {

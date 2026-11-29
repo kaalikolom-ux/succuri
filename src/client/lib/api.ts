@@ -17,6 +17,17 @@ export async function runSiteScanRequest(params: {
   return data;
 }
 
+export async function runDeepScanStageRequest(id: string): Promise<SiteCheckReport> {
+  const res = await fetch(`/api/scan/${encodeURIComponent(id)}/deep`, {
+    method: 'POST',
+  });
+  const data = (await res.json().catch(() => ({}))) as SiteCheckReport & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Deep crawl failed with status ${res.status}`);
+  }
+  return data;
+}
+
 export async function fetchScanById(id: string): Promise<SiteCheckReport> {
   const res = await fetch(`/api/scans/${encodeURIComponent(id)}`);
   const data = (await res.json().catch(() => ({}))) as SiteCheckReport & { error?: string };

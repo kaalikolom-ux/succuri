@@ -139,5 +139,10 @@ describe('Worker API & D1 Integration', () => {
     const stats = (await statsRes.json()) as { totalScans: number; cleanSites: number };
     expect(stats.totalScans).toBeGreaterThanOrEqual(1);
     expect(stats.cleanSites).toBeGreaterThanOrEqual(1);
+
+    const missingDeep = await exports.default.fetch('http://localhost/api/scan/unknown-id-999/deep', {
+      method: 'POST',
+    });
+    expect(missingDeep.status).toBe(404);
   });
 });

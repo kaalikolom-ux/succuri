@@ -5,8 +5,13 @@ import { ApiDocsView } from './components/ApiDocsView';
 import { HistoryView } from './components/HistoryView';
 import { type ActiveRoute, Navbar, type ThemeMode } from './components/Navbar';
 import { ReportView } from './components/ReportView';
-import { ScannerHero } from './components/ScannerHero';
-import { fetchPlatformStats, fetchScanById, runSiteScanRequest } from './lib/api';
+import { ScannerHero, type ScanPhase } from './components/ScannerHero';
+import {
+  fetchPlatformStats,
+  fetchScanById,
+  runDeepScanStageRequest,
+  runSiteScanRequest,
+} from './lib/api';
 
 function parsePath(pathname: string): { route: ActiveRoute; scanId?: string } {
   const clean = pathname.replace(/\/+$/, '') || '/';
@@ -29,10 +34,12 @@ export function App() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [report, setReport] = useState<SiteCheckReport | null>(null);
   const [loadingReport, setLoadingReport] = useState(false);
-  const [scanning, setScanning] = useState(false);
+  const [scanPhase, setScanPhase] = useState<ScanPhase>('idle');
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<PlatformStats | null>(null);
   const [historyRefresh, setHistoryRefresh] = useState(0);
+
+  const scanning = scanPhase !== 'idle';
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => {
@@ -103,15 +110,25 @@ export function App() {
   }, []);
 
   const handleScan = useCallback(
-    async (url: string, opts: { force: boolean; isPublic: boolean }) => {
-      setScanning(true);
+    async (url: string, opts: { force: boolean; isPublic: boolean; deep: boolean }) => {
+      setScanPhase('core');
       setError(null);
       try {
-        const res = await runSiteScanRequest({
+        let res = await runSiteScanRequest({
           url,
           force: opts.force,
           isPublic: opts.isPublic,
         });
+
+        if (opts.deep && !res.deepScan?.completed) {
+          setScanPhase('deep');
+          try {
+            res = await runDeepScanStageRequest(res.id);
+          } catch {
+            // Keep Stage 1 report if deep crawl encounters a transient upstream error
+          }
+        }
+
         setReport(res);
         setHistoryRefresh((n) => n + 1);
         loadStats();
@@ -124,11 +141,26 @@ export function App() {
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Scan failed. Please check the URL and try again.');
       } finally {
-        setScanning(false);
+        setScanPhase('idle');
       }
     },
     [loadStats],
   );
+
+  const handleRunDeepOnReport = useCallback(async () => {
+    if (!report || scanPhase !== 'idle') return;
+    setScanPhase('deep');
+    try {
+      const updated = await runDeepScanStageRequest(report.id);
+      setReport(updated);
+      setHistoryRefresh((n) => n + 1);
+      loadStats();
+    } catch {
+      // ignore transient error
+    } finally {
+      setScanPhase('idle');
+    }
+  }, [report, scanPhase, loadStats]);
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 transition-colors">
@@ -143,7 +175,7 @@ export function App() {
       <main className="flex-1">
         {locationState.route === 'scanner' && (
           <>
-            <ScannerHero scanning={scanning} error={error} stats={stats} onScan={handleScan} />
+            <ScannerHero scanPhase={scanPhase} error={error} stats={stats} onScan={handleScan} />
             <HistoryView
               compact
               refreshTrigger={historyRefresh}
@@ -180,8 +212,10 @@ export function App() {
               <ReportView
                 report={report}
                 rescanning={scanning}
+                scanPhase={scanPhase}
+                onRunDeepScan={handleRunDeepOnReport}
                 onRescan={() =>
-                  handleScan(report.normalizedUrl, { force: true, isPublic: report.isPublic })
+                  handleScan(report.normalizedUrl, { force: true, isPublic: report.isPublic, deep: true })
                 }
                 onBack={() => navigate('/')}
               />

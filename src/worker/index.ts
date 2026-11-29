@@ -7,6 +7,7 @@ import {
   syncThreatFeeds,
 } from './db/repository';
 import type { OptionalThreatSecrets } from './lib/blacklists';
+import { runDeepScanStage } from './scanner/deepScan';
 import { runSiteScan } from './scanner/runScan';
 
 const scanRequestSchema = z.object({
@@ -91,6 +92,24 @@ app.post('/api/scan', async (c) => {
       }),
     );
     return c.json({ error: message }, isClientError ? 400 : 500);
+  }
+});
+
+app.post('/api/scan/:id/deep', async (c) => {
+  const id = c.req.param('id').trim();
+  if (!id || id.length > 64) {
+    return c.json({ error: 'Invalid scan ID' }, 400);
+  }
+  try {
+    const updated = await runDeepScanStage(c.env.DB, id);
+    if (!updated) {
+      return c.json({ error: 'Scan report not found' }, 404);
+    }
+    return c.json(updated, 200);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Deep scan stage failed.';
+    console.error(JSON.stringify({ message: 'deep scan failed', scanId: id, error: message }));
+    return c.json({ error: message }, 500);
   }
 });
 

@@ -5,60 +5,72 @@ import {
   ShieldCheck,
   Lock,
   Globe,
-  RefreshCw,
   EyeOff,
   Loader2,
   CheckCircle2,
   Sparkles,
+  Radar,
+  Clock,
 } from 'lucide-react';
 import type { PlatformStats } from '../../shared/types';
 
+export type ScanPhase = 'idle' | 'core' | 'deep';
+
 interface ScannerHeroProps {
   initialUrl?: string;
-  scanning: boolean;
+  scanPhase: ScanPhase;
   error: string | null;
   stats: PlatformStats | null;
-  onScan: (url: string, opts: { force: boolean; isPublic: boolean }) => void;
+  onScan: (url: string, opts: { force: boolean; isPublic: boolean; deep: boolean }) => void;
 }
 
-const SCAN_STAGES = [
-  'Resolving DNS, RDAP & IP reputation...',
-  'Inspecting SSL/TLS certificate & HTTPS redirects...',
-  'Crawling HTML, external scripts & Googlebot cloaking...',
-  'Scanning malware, skimmers, SEO spam & webshells...',
-  'Checking Cloudflare 1.1.1.2, Quad9, CleanBrowsing & OpenPhish...',
-  'Auditing WAF, security headers & sensitive path hardening...',
+const CORE_STAGES = [
+  'Phase 1/2: Resolving DNS, RDAP & IP reputation...',
+  'Phase 1/2: Performing live TLS X.509 certificate handshake...',
+  'Phase 1/2: Crawling homepage, Googlebot cloaking & 7 blacklists...',
+];
+
+const DEEP_STAGES = [
+  'Phase 2/2: Parsing robots.txt & sitemap.xml for attack surface...',
+  'Phase 2/2: Deep-crawling internal pages (/checkout, /login, /contact)...',
+  'Phase 2/2: Inspecting external JS scripts, SRI & 3rd-party CDN domains...',
+  'Phase 2/2: Running 17 server exposure probes (.git, .env, debug.log, sql)...',
 ];
 
 const QUICK_SAMPLES = ['example.com', 'wordpress.org', 'quraan.bd'];
 
 export function ScannerHero({
   initialUrl = '',
-  scanning,
+  scanPhase,
   error,
   stats,
   onScan,
 }: ScannerHeroProps) {
   const [url, setUrl] = useState(initialUrl);
-  const [force, setForce] = useState(false);
+  const [allowCache, setAllowCache] = useState(false);
+  const [deep, setDeep] = useState(true);
   const [isPublic, setIsPublic] = useState(true);
-  const [stageIndex, setStageIndex] = useState(0);
+  const [subStep, setSubStep] = useState(0);
+
+  const scanning = scanPhase !== 'idle';
+  const activeStages = scanPhase === 'deep' ? DEEP_STAGES : CORE_STAGES;
 
   useEffect(() => {
-    if (!scanning) {
-      setStageIndex(0);
+    if (scanPhase === 'idle') {
+      setSubStep(0);
       return;
     }
+    setSubStep(0);
     const timer = setInterval(() => {
-      setStageIndex((prev) => (prev < SCAN_STAGES.length - 1 ? prev + 1 : prev));
-    }, 850);
+      setSubStep((prev) => (prev < activeStages.length - 1 ? prev + 1 : prev));
+    }, 950);
     return () => clearInterval(timer);
-  }, [scanning]);
+  }, [scanPhase, activeStages.length]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!url.trim() || scanning) return;
-    onScan(url.trim(), { force, isPublic });
+    onScan(url.trim(), { force: !allowCache, isPublic, deep });
   };
 
   return (
@@ -75,14 +87,14 @@ export function ScannerHero({
         <div className="mx-auto max-w-3xl text-center">
           <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300">
             <Sparkles className="h-3.5 w-3.5" />
-            Real-time Malware, Virus, Blacklist &amp; Vulnerability Audit
+            Real-time Multi-Page Deep Malware, Blacklist &amp; Vulnerability Scanner
           </div>
           <h1 className="text-3xl font-bold tracking-tight sm:text-4xl lg:text-5xl">
             Free Website Security &amp; Malware Scanner
           </h1>
           <p className="mt-3 text-sm text-slate-300 sm:text-base">
-            Enter any domain or URL to scan publicly visible source code for viruses, injected scripts,
-            SEO spam, phishing blacklists, SSL misconfigurations, WAF coverage, and server hardening gaps.
+            Deeply crawls landing and internal pages, inspects external scripts &amp; third-party CDNs,
+            checks 7+ live threat blacklists, verifies TLS certificates, and tests 17 server exposure paths.
           </p>
         </div>
 
@@ -108,12 +120,12 @@ export function ScannerHero({
               {scanning ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Scanning...
+                  {scanPhase === 'deep' ? 'Deep Crawling...' : 'Scanning...'}
                 </>
               ) : (
                 <>
                   <Search className="h-4 w-4" />
-                  Scan Website
+                  {deep ? 'Deep Scan Website' : 'Scan Website'}
                 </>
               )}
             </button>
@@ -124,23 +136,34 @@ export function ScannerHero({
               <label className="inline-flex items-center gap-1.5 cursor-pointer hover:text-white">
                 <input
                   type="checkbox"
-                  checked={!isPublic}
-                  onChange={(e) => setIsPublic(!e.target.checked)}
+                  checked={deep}
+                  onChange={(e) => setDeep(e.target.checked)}
                   className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-800 accent-emerald-500"
                 />
-                <EyeOff className="h-3.5 w-3.5 text-slate-400" />
-                <span>Hide from public recent scans</span>
+                <Radar className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Deep multi-page crawl &amp; 3rd-party JS audit</span>
               </label>
 
               <label className="inline-flex items-center gap-1.5 cursor-pointer hover:text-white">
                 <input
                   type="checkbox"
-                  checked={force}
-                  onChange={(e) => setForce(e.target.checked)}
+                  checked={!isPublic}
+                  onChange={(e) => setIsPublic(!e.target.checked)}
                   className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-800 accent-emerald-500"
                 />
-                <RefreshCw className="h-3.5 w-3.5 text-slate-400" />
-                <span>Force fresh scan</span>
+                <EyeOff className="h-3.5 w-3.5 text-slate-400" />
+                <span>Hide from public list</span>
+              </label>
+
+              <label className="inline-flex items-center gap-1.5 cursor-pointer hover:text-white">
+                <input
+                  type="checkbox"
+                  checked={allowCache}
+                  onChange={(e) => setAllowCache(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-800 accent-emerald-500"
+                />
+                <Clock className="h-3.5 w-3.5 text-slate-400" />
+                <span>Use recent cache (&lt;5m)</span>
               </label>
             </div>
 
@@ -153,7 +176,7 @@ export function ScannerHero({
                   disabled={scanning}
                   onClick={() => {
                     setUrl(sample);
-                    onScan(sample, { force, isPublic });
+                    onScan(sample, { force: !allowCache, isPublic, deep });
                   }}
                   className="rounded-md border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-xs text-slate-200 transition hover:border-emerald-500/60 hover:text-emerald-300 cursor-pointer"
                 >
@@ -164,25 +187,28 @@ export function ScannerHero({
           </div>
 
           {scanning && (
-            <div className="mt-5 rounded-xl border border-emerald-500/30 bg-slate-950/80 p-4 text-left">
+            <div className="mt-5 rounded-xl border border-emerald-500/30 bg-slate-950/85 p-4 text-left">
               <div className="flex items-center justify-between text-xs font-medium text-emerald-300">
                 <span className="flex items-center gap-2">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  {SCAN_STAGES[stageIndex]}
+                  {activeStages[subStep]}
                 </span>
                 <span className="tabular-nums text-slate-400">
-                  Step {stageIndex + 1} / {SCAN_STAGES.length}
+                  {scanPhase === 'core' ? 'Stage 1 / 2' : 'Stage 2 / 2'}
                 </span>
               </div>
-              <div className="mt-2.5 grid grid-cols-6 gap-1.5">
-                {SCAN_STAGES.map((stage, i) => (
-                  <div
-                    key={stage}
-                    className={`h-1.5 rounded-full transition-all duration-300 ${
-                      i <= stageIndex ? 'bg-emerald-500' : 'bg-slate-800'
-                    }`}
-                  />
-                ))}
+              <div className="mt-2.5 grid grid-cols-7 gap-1.5">
+                {Array.from({ length: 7 }).map((_, idx) => {
+                  const globalProgress = scanPhase === 'core' ? subStep : 3 + subStep;
+                  return (
+                    <div
+                      key={idx}
+                      className={`h-1.5 rounded-full transition-all duration-300 ${
+                        idx <= globalProgress ? 'bg-emerald-500' : 'bg-slate-800'
+                      }`}
+                    />
+                  );
+                })}
               </div>
             </div>
           )}
@@ -226,15 +252,15 @@ export function ScannerHero({
         <div className="mx-auto mt-8 grid max-w-4xl gap-3 text-xs text-slate-300 sm:grid-cols-3">
           <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-            <span>Detects JS skimmers, droppers, cloaking &amp; SEO spam</span>
+            <span>Multi-page crawl + JS obfuscation, skimmers &amp; cloaking</span>
           </div>
           <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-            <span>Multi-engine DoH &amp; live phishing/C2 blacklist checks</span>
+            <span>Target + 3rd-party script domains checked vs 7 blacklists</span>
           </div>
           <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-            <span>X.509 TLS inspection, WAF, headers &amp; CMS hardening</span>
+            <span>X.509 TLS inspection, WAF &amp; 17 exposure probes</span>
           </div>
         </div>
       </div>

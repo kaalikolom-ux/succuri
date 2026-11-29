@@ -43,6 +43,34 @@ export async function saveScanReport(db: D1Database, report: SiteCheckReport): P
     .run();
 }
 
+export async function updateScanReport(db: D1Database, report: SiteCheckReport): Promise<void> {
+  await db
+    .prepare(
+      `UPDATE scans SET
+        risk_level = ?,
+        grade = ?,
+        score = ?,
+        malware_count = ?,
+        blacklist_hits = ?,
+        warning_count = ?,
+        scan_duration_ms = ?,
+        report_json = ?
+       WHERE id = ?`,
+    )
+    .bind(
+      report.summary.riskLevel,
+      report.summary.grade,
+      report.summary.score,
+      report.summary.malwareCount,
+      report.summary.blacklistHits,
+      report.summary.warningCount,
+      report.scanDurationMs,
+      JSON.stringify(report),
+      report.id,
+    )
+    .run();
+}
+
 export async function getScanById(db: D1Database, id: string): Promise<SiteCheckReport | null> {
   const row = await db
     .prepare('SELECT report_json FROM scans WHERE id = ? LIMIT 1')

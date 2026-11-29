@@ -12,6 +12,7 @@ import {
   Globe,
   Lock,
   Printer,
+  Radar,
   RefreshCw,
   Server,
   Shield,
@@ -22,10 +23,13 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { RiskLevel, Severity, SiteCheckReport } from '../../shared/types';
+import type { ScanPhase } from './ScannerHero';
 
 interface ReportViewProps {
   report: SiteCheckReport;
   rescanning: boolean;
+  scanPhase?: ScanPhase;
+  onRunDeepScan?: () => void;
   onRescan: () => void;
   onBack: () => void;
 }
@@ -122,7 +126,14 @@ function severityBadge(sev: Severity) {
   );
 }
 
-export function ReportView({ report, rescanning, onRescan, onBack }: ReportViewProps) {
+export function ReportView({
+  report,
+  rescanning,
+  scanPhase = 'idle',
+  onRunDeepScan,
+  onRescan,
+  onBack,
+}: ReportViewProps) {
   const [activeTab, setActiveTab] = useState<ReportTab>(() => {
     if (report.malware.findings.length > 0) return 'malware';
     if (report.blacklists.hitCount > 0) return 'blacklists';
@@ -254,6 +265,25 @@ export function ReportView({ report, rescanning, onRescan, onBack }: ReportViewP
                 <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${style.badge}`}>
                   {style.label}
                 </span>
+                {report.deepScan?.completed ? (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-white/85 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
+                    <Radar className="h-3 w-3" />
+                    Deep Scan ({report.deepScan.totalRequestsExecuted} checks •{' '}
+                    {(report.deepScan.totalBytesAnalyzed / 1024).toFixed(1)} KB)
+                  </span>
+                ) : (
+                  onRunDeepScan && (
+                    <button
+                      type="button"
+                      disabled={rescanning}
+                      onClick={onRunDeepScan}
+                      className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-white/90 px-2.5 py-0.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/70 dark:text-amber-200 cursor-pointer"
+                    >
+                      <Radar className={`h-3 w-3 ${scanPhase === 'deep' ? 'animate-spin' : ''}`} />
+                      {scanPhase === 'deep' ? 'Running Deep Crawl...' : 'Run Deep Multi-Page Crawl'}
+                    </button>
+                  )
+                )}
                 {report.cached && (
                   <span className="rounded-full border border-slate-300 bg-white/80 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900/80 dark:text-slate-300">
                     Cached (&lt;5m)
@@ -331,7 +361,7 @@ export function ReportView({ report, rescanning, onRescan, onBack }: ReportViewP
                 ? 'No Malware Found'
                 : `${report.malware.findings.length} Threat(s) Found`
           }
-          detail={`Scanned HTML (${(report.http.htmlBytes / 1024).toFixed(1)} KB) & ${report.http.scannedScriptsCount} external script(s)`}
+          detail={`Crawled ${report.deepScan?.pagesCrawled.length ?? 1} page(s) (${((report.deepScan?.totalBytesAnalyzed ?? report.http.htmlBytes) / 1024).toFixed(1)} KB) & ${report.http.scannedScriptsCount} script(s)`}
           onClick={() => setActiveTab('malware')}
         />
         <QuadrantCard
@@ -560,8 +590,11 @@ function MalwareTab({ report }: { report: SiteCheckReport }) {
           <div>
             <div className="text-sm font-bold">No Known Malware Signatures or Suspicious Injections Found</div>
             <p className="mt-0.5 text-xs text-emerald-800 dark:text-emerald-300">
-              Inspected {(report.http.htmlBytes / 1024).toFixed(1)} KB of HTML, {report.http.scannedScriptsCount}{' '}
-              external script file(s), and {report.http.iframes.length} iframe(s).
+              Deeply inspected {report.deepScan?.pagesCrawled.length ?? 1} page(s) (
+              {((report.deepScan?.totalBytesAnalyzed ?? report.http.htmlBytes) / 1024).toFixed(1)} KB total),{' '}
+              {report.http.scannedScriptsCount} external script file(s),{' '}
+              {report.deepScan?.thirdPartyDomains.length ?? 0} third-party domain(s), and{' '}
+              {report.http.iframes.length} iframe(s).
             </p>
           </div>
         </div>
@@ -635,6 +668,174 @@ function MalwareTab({ report }: { report: SiteCheckReport }) {
           )}
         </div>
       </div>
+
+      {/* Deep Crawl Audit Log: Pages Crawled, JS Assets, Third-Party CDN Domains */}
+      {report.deepScan && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
+            <div>
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                Deep Crawl &amp; Asset Inspection Audit Log
+              </h4>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {report.deepScan.totalRequestsExecuted} total network checks executed •{' '}
+                robots.txt: {report.deepScan.robotsTxtFound ? 'Found' : 'Absent'} •{' '}
+                sitemap.xml: {report.deepScan.sitemapFound ? 'Found' : 'Absent'}
+              </p>
+            </div>
+          </div>
+
+          {report.deepScan.pagesCrawled.length > 0 && (
+            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 dark:bg-slate-800/70 dark:text-slate-400">
+                  <tr>
+                    <th className="px-3.5 py-2.5">Crawled Page</th>
+                    <th className="px-3.5 py-2.5">HTTP</th>
+                    <th className="px-3.5 py-2.5">Size</th>
+                    <th className="px-3.5 py-2.5">Threats</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {report.deepScan.pagesCrawled.map((p) => (
+                    <tr key={p.url}>
+                      <td className="px-3.5 py-2 font-mono text-slate-800 dark:text-slate-200">
+                        <div className="truncate max-w-md" title={p.url}>
+                          {p.path || '/'}
+                        </div>
+                        {p.title && (
+                          <div className="font-sans text-[11px] text-slate-400 truncate max-w-md">
+                            {p.title}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3.5 py-2 tabular-nums">
+                        <span
+                          className={`rounded px-1.5 py-0.5 font-semibold ${
+                            p.status && p.status < 400
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                              : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                          }`}
+                        >
+                          {p.status ?? 'ERR'}
+                        </span>
+                      </td>
+                      <td className="px-3.5 py-2 tabular-nums text-slate-600 dark:text-slate-400">
+                        {(p.bytes / 1024).toFixed(1)} KB
+                      </td>
+                      <td className="px-3.5 py-2 tabular-nums">
+                        <span
+                          className={
+                            p.findingsCount > 0
+                              ? 'font-bold text-rose-700 dark:text-rose-400'
+                              : 'text-emerald-700 dark:text-emerald-400'
+                          }
+                        >
+                          {p.findingsCount === 0 ? 'Clean' : `${p.findingsCount} found`}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {report.deepScan.scriptsInspected.length > 0 && (
+            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 dark:bg-slate-800/70 dark:text-slate-400">
+                  <tr>
+                    <th className="px-3.5 py-2.5">Inspected JavaScript File</th>
+                    <th className="px-3.5 py-2.5">Size</th>
+                    <th className="px-3.5 py-2.5">SRI</th>
+                    <th className="px-3.5 py-2.5">Obfuscation</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {report.deepScan.scriptsInspected.map((s) => (
+                    <tr key={s.url}>
+                      <td className="px-3.5 py-2 font-mono text-slate-700 dark:text-slate-300">
+                        <div className="truncate max-w-md" title={s.url}>
+                          {s.url}
+                        </div>
+                      </td>
+                      <td className="px-3.5 py-2 tabular-nums text-slate-600 dark:text-slate-400">
+                        {(s.bytes / 1024).toFixed(1)} KB
+                      </td>
+                      <td className="px-3.5 py-2">
+                        {s.externalDomain ? (
+                          s.hasSri ? (
+                            <span className="text-emerald-700 dark:text-emerald-400 font-semibold">Protected</span>
+                          ) : (
+                            <span className="text-amber-700 dark:text-amber-400">Missing</span>
+                          )
+                        ) : (
+                          <span className="text-slate-400">First-party</span>
+                        )}
+                      </td>
+                      <td className="px-3.5 py-2 tabular-nums">
+                        <span
+                          className={
+                            s.obfuscationScore >= 50
+                              ? 'font-bold text-rose-700 dark:text-rose-400'
+                              : s.obfuscationScore >= 20
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : 'text-emerald-700 dark:text-emerald-400'
+                          }
+                        >
+                          {s.obfuscationScore}/100
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {report.deepScan.thirdPartyDomains.length > 0 && (
+            <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 dark:bg-slate-800/70 dark:text-slate-400">
+                  <tr>
+                    <th className="px-3.5 py-2.5">Third-Party Resource Domain</th>
+                    <th className="px-3.5 py-2.5">Role</th>
+                    <th className="px-3.5 py-2.5">Reputation</th>
+                    <th className="px-3.5 py-2.5">Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {report.deepScan.thirdPartyDomains.map((tp) => (
+                    <tr key={tp.domain}>
+                      <td className="px-3.5 py-2 font-mono font-semibold text-slate-800 dark:text-slate-200">
+                        {tp.domain}
+                      </td>
+                      <td className="px-3.5 py-2 uppercase text-[11px] text-slate-500 dark:text-slate-400">
+                        {tp.role}
+                      </td>
+                      <td className="px-3.5 py-2">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                            tp.status === 'blacklisted'
+                              ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-300'
+                              : tp.status === 'clean'
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                          }`}
+                        >
+                          {tp.status}
+                        </span>
+                      </td>
+                      <td className="px-3.5 py-2 text-slate-600 dark:text-slate-400">{tp.detail}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* External Scripts & Iframes */}
       <div className="grid gap-4 md:grid-cols-2">

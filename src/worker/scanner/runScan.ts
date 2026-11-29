@@ -1,4 +1,5 @@
 import type {
+  InspectedScriptInfo,
   RecommendationItem,
   RedirectHop,
   RiskLevel,
@@ -11,14 +12,15 @@ import { type OptionalThreatSecrets, runBlacklistChecks } from '../lib/blacklist
 import { fetchIpMetadata, inspectDnsAndDomain } from '../lib/dns';
 import {
   analyzeContentForMalware,
-  extractExternalScripts,
+  computeScriptObfuscationScore,
+  extractExternalScriptsWithMetadata,
   extractIframes,
   extractMixedContent,
 } from '../lib/malware';
 import { inspectSslCertificate } from '../lib/tls';
 import { isBlockedHostname, normalizeTargetUrl, readBodyLimited } from '../lib/url';
 
-const BROWSER_UA =
+export const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const GOOGLEBOT_UA =
   'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
@@ -170,7 +172,7 @@ async function checkGooglebotCloaking(
   }
 }
 
-function extractTitleAndDescription(html: string): { title: string | null; description: string | null } {
+export function extractTitleAndDescription(html: string): { title: string | null; description: string | null } {
   const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
   const title = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim().slice(0, 160) : null;
 
@@ -181,7 +183,7 @@ function extractTitleAndDescription(html: string): { title: string | null; descr
   return { title, description };
 }
 
-function computeGradeAndRisk(params: {
+export function computeGradeAndRisk(params: {
   malwareCount: number;
   criticalMalwareCount: number;
   blacklistHits: number;
@@ -207,7 +209,6 @@ function computeGradeAndRisk(params: {
   if (!params.sslValid) score -= 20;
   if (!params.wafDetected) score -= 8;
 
-  // Weight security headers (up to -18) and hardening (up to -20)
   score -= Math.round(((100 - params.headersScore) / 100) * 18);
   score -= Math.round(((100 - params.hardeningScore) / 100) * 20);
   score -= Math.min(15, params.outdatedCount * 7);
@@ -257,7 +258,7 @@ function computeGradeAndRisk(params: {
   return { score, grade, riskLevel, statusTitle, statusSubtitle };
 }
 
-function buildRecommendations(report: Omit<SiteCheckReport, 'recommendations'>): RecommendationItem[] {
+export function buildRecommendations(report: Omit<SiteCheckReport, 'recommendations'>): RecommendationItem[] {
   const recs: RecommendationItem[] = [];
 
   for (const finding of report.malware.findings) {
@@ -319,6 +320,15 @@ function buildRecommendations(report: Omit<SiteCheckReport, 'recommendations'>):
     }
   }
 
+  if ((report.deepScan?.sriMissingCount ?? 0) > 0) {
+    recs.push({
+      priority: 'low',
+      category: 'Supply-Chain Security',
+      title: `${report.deepScan?.sriMissingCount} third-party script(s) lack Subresource Integrity (SRI)`,
+      detail: 'Add `integrity="sha384-..."` and `crossorigin="anonymous"` on external CDN `<script>` tags to block third-party tampering.',
+    });
+  }
+
   for (const tech of report.software.technologies) {
     if (tech.outdated && tech.advisory) {
       recs.push({
@@ -360,7 +370,6 @@ export async function runSiteScan(params: {
     }
   }
 
-  // 1. Resolve DNS & RDAP
   const dnsResult = await inspectDnsAndDomain(target.hostname, target.rootDomain, target.isIpTarget);
   if (dnsResult.resolvesPrivateIp) {
     throw new Error('Target domain resolves to a private or reserved IP address and cannot be scanned.');
@@ -368,10 +377,9 @@ export async function runSiteScan(params: {
 
   const baselineResolves = dnsResult.dns.a.length > 0 || dnsResult.dns.aaaa.length > 0;
 
-  // 2. Fetch page over HTTPS first (falling back to HTTP if user requested http:// and https fails)
   const primaryFetch = await fetchWithRedirects(target.httpsUrl, BROWSER_UA);
   let activeFetch = primaryFetch;
-  let httpsReachable = Boolean(primaryFetch.response);
+  const httpsReachable = Boolean(primaryFetch.response);
 
   if (!primaryFetch.response) {
     const httpFallback = await fetchWithRedirects(target.httpUrl, BROWSER_UA);
@@ -399,36 +407,38 @@ export async function runSiteScan(params: {
   }
 
   const { title, description } = extractTitleAndDescription(html);
-  const externalScriptUrls = extractExternalScripts(html, finalUrl);
+  const scriptRefs = extractExternalScriptsWithMetadata(html, finalUrl);
+  const externalScriptUrls = scriptRefs.map((s) => s.url);
   const iframes = extractIframes(html, finalUrl, finalHost);
   const mixedContentUrls = extractMixedContent(html, finalUrl);
 
   const externalLinksCount = (html.match(/<a\b[^>]*\bhref\s*=\s*['"]https?:\/\//gi) ?? []).length;
 
-  // 3. Fetch up to 8 external scripts concurrently (max 250 KB each) for malware analysis
-  const scriptsToScan = externalScriptUrls.slice(0, 8);
+  // Fetch up to 8 external scripts concurrently (max 250 KB each)
+  const scriptsToScan = scriptRefs.slice(0, 8);
   const scriptFetchResults = await Promise.all(
-    scriptsToScan.map(async (scriptUrl) => {
+    scriptsToScan.map(async (ref) => {
       try {
-        const parsed = new URL(scriptUrl);
-        if (isBlockedHostname(parsed.hostname)) return { url: scriptUrl, body: '' };
-        const res = await fetch(scriptUrl, {
+        const parsed = new URL(ref.url);
+        if (isBlockedHostname(parsed.hostname)) {
+          return { url: ref.url, hasSri: ref.hasSri, body: '', bytes: 0 };
+        }
+        const res = await fetch(ref.url, {
           headers: { 'User-Agent': BROWSER_UA },
           signal: AbortSignal.timeout(4000),
         });
         if (!res.ok) {
           await res.body?.cancel();
-          return { url: scriptUrl, body: '' };
+          return { url: ref.url, hasSri: ref.hasSri, body: '', bytes: 0 };
         }
-        const { text } = await readBodyLimited(res, 250_000);
-        return { url: scriptUrl, body: text };
+        const { text, bytes } = await readBodyLimited(res, 250_000);
+        return { url: ref.url, hasSri: ref.hasSri, body: text, bytes };
       } catch {
-        return { url: scriptUrl, body: '' };
+        return { url: ref.url, hasSri: ref.hasSri, body: '', bytes: 0 };
       }
     }),
   );
 
-  // 4. Parallel security modules: Redirect HTTP->HTTPS, Cloaking, Blacklists, SSL/TLS, Software, IP Info
   const isWordPress =
     html.includes('/wp-content/') ||
     html.includes('/wp-includes/') ||
@@ -462,11 +472,7 @@ export async function runSiteScan(params: {
       domainAgeDays: dnsResult.dns.rdap?.domainAgeDays ?? null,
       secrets: params.secrets,
     }),
-    inspectSslCertificate(
-      target.hostname,
-      httpsReachable,
-      mixedContentUrls,
-    ),
+    inspectSslCertificate(target.hostname, httpsReachable, mixedContentUrls),
     detectSoftwareAndCms(html, responseHeaders),
     activeFetch.response
       ? runHardeningProbes(finalUrl, isWordPress)
@@ -478,7 +484,6 @@ export async function runSiteScan(params: {
     ssl.issues.unshift('HTTP (port 80) does not automatically redirect to HTTPS.');
   }
 
-  // 5. Malware, WAF & Security Headers analysis
   const malwareFindings = activeFetch.response
     ? analyzeContentForMalware({
         html,
@@ -519,8 +524,50 @@ export async function runSiteScan(params: {
     reachable: Boolean(activeFetch.response),
   });
 
+  const scriptsInspected: InspectedScriptInfo[] = scriptFetchResults
+    .filter((s) => s.bytes > 0)
+    .map((s) => {
+      let extDom: string | null = null;
+      try {
+        const h = new URL(s.url).hostname.toLowerCase();
+        if (h !== finalHost && !h.endsWith(`.${target.rootDomain}`)) {
+          extDom = h;
+        }
+      } catch {
+        // ignore
+      }
+      return {
+        url: s.url,
+        bytes: s.bytes,
+        hasSri: s.hasSri,
+        externalDomain: extDom,
+        obfuscationScore: computeScriptObfuscationScore(s.body),
+        findingsCount: malwareFindings.filter((f) => f.location === s.url).length,
+      };
+    });
+
+  const sriMissingCount = scriptRefs.filter((ref) => {
+    try {
+      const h = new URL(ref.url).hostname.toLowerCase();
+      return h !== finalHost && !h.endsWith(`.${target.rootDomain}`) && !ref.hasSri;
+    } catch {
+      return false;
+    }
+  }).length;
+
+  const totalBytesAnalyzed =
+    htmlBytes + scriptFetchResults.reduce((sum, s) => sum + s.bytes, 0);
+
   const scanDurationMs = Date.now() - startedAt;
   const id = crypto.randomUUID().split('-')[0] + '-' + crypto.randomUUID().split('-')[1];
+
+  const finalPath = (() => {
+    try {
+      return new URL(finalUrl).pathname || '/';
+    } catch {
+      return '/';
+    }
+  })();
 
   const baseReport: Omit<SiteCheckReport, 'recommendations'> = {
     id,
@@ -562,7 +609,7 @@ export async function runSiteScan(params: {
       title,
       metaDescription: description,
       externalScripts: externalScriptUrls.slice(0, 30),
-      scannedScriptsCount: scriptFetchResults.filter((s) => s.body.length > 0).length,
+      scannedScriptsCount: scriptsInspected.length,
       iframes: iframes.slice(0, 20),
       externalLinksCount,
       cloakingCheck,
@@ -578,6 +625,30 @@ export async function runSiteScan(params: {
     hardening,
     software,
     dns: dnsResult.dns,
+    deepScan: {
+      completed: false,
+      durationMs: 0,
+      totalRequestsExecuted:
+        10 + activeFetch.redirectChain.length + 1 + scriptsToScan.length + hardening.checks.length + 6,
+      totalBytesAnalyzed,
+      pagesCrawled: activeFetch.response
+        ? [
+            {
+              url: finalUrl,
+              path: finalPath,
+              status: activeFetch.response.status,
+              bytes: htmlBytes,
+              findingsCount: malwareFindings.filter((f) => f.location === finalUrl).length,
+              title,
+            },
+          ]
+        : [],
+      scriptsInspected,
+      thirdPartyDomains: [],
+      sitemapFound: false,
+      robotsTxtFound: false,
+      sriMissingCount,
+    },
   };
 
   const report: SiteCheckReport = {

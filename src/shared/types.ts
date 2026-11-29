@@ -92,6 +92,44 @@ export interface RecommendationItem {
   detail: string;
 }
 
+export interface CrawledPageInfo {
+  url: string;
+  path: string;
+  status: number | null;
+  bytes: number;
+  findingsCount: number;
+  title: string | null;
+}
+
+export interface InspectedScriptInfo {
+  url: string;
+  bytes: number;
+  hasSri: boolean;
+  externalDomain: string | null;
+  obfuscationScore: number;
+  findingsCount: number;
+}
+
+export interface ThirdPartyDomainCheck {
+  domain: string;
+  role: 'script' | 'iframe' | 'both';
+  status: 'clean' | 'blacklisted' | 'unavailable';
+  detail: string;
+}
+
+export interface DeepScanTelemetry {
+  completed: boolean;
+  durationMs: number;
+  totalRequestsExecuted: number;
+  totalBytesAnalyzed: number;
+  pagesCrawled: CrawledPageInfo[];
+  scriptsInspected: InspectedScriptInfo[];
+  thirdPartyDomains: ThirdPartyDomainCheck[];
+  sitemapFound: boolean;
+  robotsTxtFound: boolean;
+  sriMissingCount: number;
+}
+
 export interface SiteCheckReport {
   id: string;
   targetUrl: string;
@@ -230,6 +268,7 @@ export interface SiteCheckReport {
       statuses: string[];
     } | null;
   };
+  deepScan?: DeepScanTelemetry;
   recommendations: RecommendationItem[];
 }
 

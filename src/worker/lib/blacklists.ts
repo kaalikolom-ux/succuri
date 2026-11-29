@@ -486,3 +486,61 @@ export async function runBlacklistChecks(params: {
     engines,
   };
 }
+
+export async function checkThirdPartyDomains(
+  db: D1Database,
+  entries: Array<{ domain: string; role: 'script' | 'iframe' | 'both' }>,
+): Promise<SiteCheckReport['deepScan'] extends infer _ ? Array<{
+  domain: string;
+  role: 'script' | 'iframe' | 'both';
+  status: 'clean' | 'blacklisted' | 'unavailable';
+  detail: string;
+}> : never> {
+  const limited = entries.slice(0, 8);
+  return Promise.all(
+    limited.map(async ({ domain, role }) => {
+      const cleanDomain = domain.toLowerCase();
+      const [d1Match, cfResult] = await Promise.all([
+        db
+          .prepare(
+            `SELECT indicator, threat_type FROM threat_feeds
+             WHERE source = 'openphish' AND indicator = ? LIMIT 1`,
+          )
+          .bind(cleanDomain)
+          .first<{ indicator: string; threat_type: string }>(),
+        queryDohWire('https://security.cloudflare-dns.com/dns-query', cleanDomain),
+      ]);
+
+      if (d1Match) {
+        return {
+          domain: cleanDomain,
+          role,
+          status: 'blacklisted' as const,
+          detail: `Listed on OpenPhish threat feed (${d1Match.threat_type}).`,
+        };
+      }
+      if (!cfResult) {
+        return {
+          domain: cleanDomain,
+          role,
+          status: 'unavailable' as const,
+          detail: 'Security DNS filter timed out.',
+        };
+      }
+      if (cfResult.ips.includes('0.0.0.0')) {
+        return {
+          domain: cleanDomain,
+          role,
+          status: 'blacklisted' as const,
+          detail: 'Blocked by Cloudflare Malware & Phishing DNS (1.1.1.2).',
+        };
+      }
+      return {
+        domain: cleanDomain,
+        role,
+        status: 'clean' as const,
+        detail: 'Clean on Cloudflare 1.1.1.2 & OpenPhish feed.',
+      };
+    }),
+  );
+}
