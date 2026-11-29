@@ -147,10 +147,20 @@ export async function runDeepScanStage(
   for (const p of ['/login', '/wp-login.php', '/checkout', '/cart', '/contact']) {
     candidateUrls.add(`${origin}${p}`);
   }
-  candidateUrls.delete(report.finalUrl);
+  const seenNormalizedUrls = new Set<string>([
+    report.finalUrl.replace(/\/+$/, ''),
+    report.normalizedUrl.replace(/\/+$/, ''),
+  ]);
+  const pagesToCrawl: string[] = [];
+  for (const cand of candidateUrls) {
+    const norm = cand.replace(/\/+$/, '');
+    if (seenNormalizedUrls.has(norm)) continue;
+    seenNormalizedUrls.add(norm);
+    pagesToCrawl.push(cand);
+    if (pagesToCrawl.length >= 7) break;
+  }
 
   // 2. Crawl up to 7 additional internal pages
-  const pagesToCrawl = Array.from(candidateUrls).slice(0, 7);
   const crawledPages: CrawledPageInfo[] = [...(report.deepScan?.pagesCrawled ?? [])];
   const mergedFindings: MalwareFinding[] = [...report.malware.findings];
   const seenFindingKeys = new Set(mergedFindings.map((f) => `${f.ruleId}:${f.location}`));

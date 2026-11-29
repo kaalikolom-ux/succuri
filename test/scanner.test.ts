@@ -77,23 +77,31 @@ describe('Malware & Threat Detection Engine', () => {
     expect(ruleIds).toContain('MAL-SEO-CLOAKING');
   });
 
-  it('does not flag clean corporate footer text containing "owned by"', () => {
+  it('does not flag clean corporate footer text containing "owned by" or standard GTM noscript iframe', () => {
     const cleanHtml = `
       <html>
-        <head><title>Acme Corp</title></head>
-        <body><footer>This site is owned by Acme Corp.</footer></body>
+        <head>
+          <title>Acme Corp</title>
+          <link rel="alternate" type="application/rss+xml" href="http://acme.example/feed/" />
+        </head>
+        <body>
+          <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-P24PF4B" height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+          <footer>This site is owned by Acme Corp.</footer>
+        </body>
       </html>
     `;
+    const iframes = extractIframes(cleanHtml, 'https://acme.example/', 'acme.example');
     const findings = analyzeContentForMalware({
       html: cleanHtml,
       finalUrl: 'https://acme.example/',
       hostname: 'acme.example',
       externalScripts: [],
-      iframes: [],
+      iframes,
       cloakingDiverged: false,
       cloakingDetail: 'Consistent',
     });
     expect(findings).toHaveLength(0);
+    expect(extractMixedContent(cleanHtml, 'https://acme.example/')).toHaveLength(0);
   });
 
   it('extracts external scripts and detects mixed content on HTTPS pages', () => {
