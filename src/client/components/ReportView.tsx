@@ -78,6 +78,26 @@ const RISK_STYLES: Record<
   },
 };
 
+function InlineCodeText({ text }: { text: string }) {
+  const parts = text.split(/(`[^`]+`)/g);
+  return (
+    <>
+      {parts.map((part, idx) =>
+        part.startsWith('`') && part.endsWith('`') && part.length > 2 ? (
+          <code
+            key={idx}
+            className="rounded bg-slate-200/75 px-1 py-0.5 font-mono text-[11px] text-slate-900"
+          >
+            {part.slice(1, -1)}
+          </code>
+        ) : (
+          <span key={idx}>{part}</span>
+        ),
+      )}
+    </>
+  );
+}
+
 function severityBadge(sev: Severity) {
   const map: Record<Severity, string> = {
     critical: 'bg-rose-100 text-rose-800 border-rose-200',
@@ -367,7 +387,9 @@ export function ReportView({ report, rescanning, onRescan, onBack }: ReportViewP
                 <div className="mt-0.5 shrink-0">{severityBadge(rec.priority)}</div>
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-slate-900">{rec.title}</div>
-                  <p className="mt-0.5 text-xs text-slate-600">{rec.detail}</p>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    <InlineCodeText text={rec.detail} />
+                  </p>
                 </div>
               </div>
             ))}
@@ -1025,7 +1047,9 @@ function HeadersHardeningTab({
                         {hc.value}
                       </code>
                     )}
-                    <span>{hc.recommendation}</span>
+                    <span>
+                      <InlineCodeText text={hc.recommendation} />
+                    </span>
                   </td>
                 </tr>
               ))}
