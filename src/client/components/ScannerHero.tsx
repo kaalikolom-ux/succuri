@@ -62,7 +62,7 @@ export function ScannerHero({
   };
 
   return (
-    <section className="relative overflow-hidden border-b border-slate-200 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-800 text-white">
+    <section className="relative overflow-hidden border-b border-slate-200 bg-gradient-to-b from-slate-900 via-slate-900 to-slate-800 text-white dark:border-slate-800 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
       <div
         className="pointer-events-none absolute inset-0 opacity-20"
         style={{
@@ -87,7 +87,7 @@ export function ScannerHero({
         </div>
 
         <form onSubmit={handleSubmit} className="mx-auto mt-8 max-w-3xl">
-          <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-700/80 bg-slate-950/70 p-2 shadow-2xl backdrop-blur sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-700/80 bg-slate-950/75 p-2 shadow-2xl backdrop-blur sm:flex-row sm:items-center">
             <div className="relative flex-1">
               <Globe className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
               <input
@@ -224,15 +224,15 @@ export function ScannerHero({
         )}
 
         <div className="mx-auto mt-8 grid max-w-4xl gap-3 text-xs text-slate-300 sm:grid-cols-3">
-          <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/60 px-3.5 py-2.5">
+          <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
             <span>Detects JS skimmers, droppers, cloaking &amp; SEO spam</span>
           </div>
-          <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/60 px-3.5 py-2.5">
+          <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
             <span>Multi-engine DoH &amp; live phishing/C2 blacklist checks</span>
           </div>
-          <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/60 px-3.5 py-2.5">
+          <div className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3.5 py-2.5">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
             <span>X.509 TLS inspection, WAF, headers &amp; CMS hardening</span>
           </div>

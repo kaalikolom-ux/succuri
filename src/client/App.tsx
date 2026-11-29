@@ -3,7 +3,7 @@ import { Loader2, ShieldAlert } from 'lucide-react';
 import type { PlatformStats, SiteCheckReport } from '../shared/types';
 import { ApiDocsView } from './components/ApiDocsView';
 import { HistoryView } from './components/HistoryView';
-import { type ActiveRoute, Navbar } from './components/Navbar';
+import { type ActiveRoute, Navbar, type ThemeMode } from './components/Navbar';
 import { ReportView } from './components/ReportView';
 import { ScannerHero } from './components/ScannerHero';
 import { fetchPlatformStats, fetchScanById, runSiteScanRequest } from './lib/api';
@@ -17,14 +17,36 @@ function parsePath(pathname: string): { route: ActiveRoute; scanId?: string } {
   return { route: 'scanner' };
 }
 
+function getInitialTheme(): ThemeMode {
+  if (typeof document !== 'undefined' && document.documentElement.classList.contains('dark')) {
+    return 'dark';
+  }
+  return 'light';
+}
+
 export function App() {
   const [locationState, setLocationState] = useState(() => parsePath(window.location.pathname));
+  const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [report, setReport] = useState<SiteCheckReport | null>(null);
   const [loadingReport, setLoadingReport] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<PlatformStats | null>(null);
   const [historyRefresh, setHistoryRefresh] = useState(0);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+      document.documentElement.classList.toggle('dark', next === 'dark');
+      document.documentElement.style.colorScheme = next;
+      try {
+        localStorage.setItem('sitecheck-theme', next);
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
 
   const loadStats = useCallback(() => {
     fetchPlatformStats()
@@ -109,8 +131,14 @@ export function App() {
   );
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      <Navbar activeRoute={locationState.route} onNavigate={navigate} stats={stats} />
+    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 transition-colors">
+      <Navbar
+        activeRoute={locationState.route}
+        onNavigate={navigate}
+        stats={stats}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+      />
 
       <main className="flex-1">
         {locationState.route === 'scanner' && (
@@ -127,22 +155,22 @@ export function App() {
         {locationState.route === 'report' && (
           <>
             {loadingReport && (
-              <div className="mx-auto flex max-w-3xl items-center justify-center gap-3 px-4 py-24 text-sm text-slate-600">
-                <Loader2 className="h-5 w-5 animate-spin text-emerald-600" />
+              <div className="mx-auto flex max-w-3xl items-center justify-center gap-3 px-4 py-24 text-sm text-slate-600 dark:text-slate-300">
+                <Loader2 className="h-5 w-5 animate-spin text-emerald-600 dark:text-emerald-400" />
                 Loading security report...
               </div>
             )}
             {!loadingReport && error && (
               <div className="mx-auto max-w-xl px-4 py-20 text-center">
-                <div className="inline-flex rounded-full bg-rose-100 p-3 text-rose-600">
+                <div className="inline-flex rounded-full bg-rose-100 p-3 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400">
                   <ShieldAlert className="h-6 w-6" />
                 </div>
-                <h2 className="mt-3 text-lg font-bold text-slate-900">Report Unavailable</h2>
-                <p className="mt-1 text-sm text-slate-600">{error}</p>
+                <h2 className="mt-3 text-lg font-bold text-slate-900 dark:text-white">Report Unavailable</h2>
+                <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">{error}</p>
                 <button
                   type="button"
                   onClick={() => navigate('/')}
-                  className="mt-5 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 cursor-pointer"
+                  className="mt-5 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500 cursor-pointer"
                 >
                   Back to Scanner
                 </button>
@@ -171,7 +199,7 @@ export function App() {
         {locationState.route === 'api-docs' && <ApiDocsView />}
       </main>
 
-      <footer className="no-print border-t border-slate-200 bg-white py-6 text-center text-xs text-slate-500">
+      <footer className="no-print border-t border-slate-200 bg-white py-6 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400 transition-colors">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>SiteCheck Security Scanner — Remote Malware, Blacklist &amp; Hardening Inspector</span>
           <span>Powered by Cloudflare Workers &amp; D1 SQLite • sitecheck.quraan.bd</span>
