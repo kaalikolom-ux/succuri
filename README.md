@@ -40,3 +40,8 @@ npm test
    ```bash
    npm run deploy
    ```
+
+### Cloudflare Workers Builds (GitHub CI)
+- **Build command:** `npm run build`
+- **Deploy command:** `npx wrangler deploy`
+- (`wrangler.jsonc` also defines `build.command` and `assets.directory` so `npx wrangler deploy` succeeds even if the Build command is left empty.)
